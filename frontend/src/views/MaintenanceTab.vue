@@ -6,21 +6,32 @@
         <h2>Maintenance</h2>
         <p>Service tracker &amp; history</p>
       </div>
-      <div v-if="!needsC10Confirmation && !loading" class="segmented">
-        <button class="seg-btn" :class="{ active: view === 'overview' }" @click="view = 'overview'">
-          <Gauge :size="15" /> Overview
-        </button>
-        <button class="seg-btn" :class="{ active: view === 'library' }" @click="view = 'library'">
-          <ClipboardList :size="15" /> Interventions
-        </button>
+      <div v-if="!needsVariantConfirmation && !loading" class="header-controls">
+        <!-- B10 is sold as BEV and REEV but rarely reports which: manual switch -->
+        <div v-if="baseModel === 'B10'" class="segmented" title="Powertrain variant (selects the service schedule)">
+          <button class="seg-btn" :class="{ active: variant !== 'reev' }" @click="variant !== 'reev' || confirmVariant('bev')">
+            <Zap :size="15" /> BEV
+          </button>
+          <button class="seg-btn" :class="{ active: variant === 'reev' }" @click="variant === 'reev' || confirmVariant('reev')">
+            <Flame :size="15" /> REEV
+          </button>
+        </div>
+        <div class="segmented">
+          <button class="seg-btn" :class="{ active: view === 'overview' }" @click="view = 'overview'">
+            <Gauge :size="15" /> Overview
+          </button>
+          <button class="seg-btn" :class="{ active: view === 'library' }" @click="view = 'library'">
+            <ClipboardList :size="15" /> Interventions
+          </button>
+        </div>
       </div>
     </div>
 
-    <!-- C10 Variant Prompt -->
-    <div v-if="needsC10Confirmation" class="variant-prompt">
+    <!-- C10 / B10 Variant Prompt -->
+    <div v-if="needsVariantConfirmation" class="variant-prompt">
       <div class="prompt-card">
-        <h3>C10 Variant Required</h3>
-        <p>Select your C10 model variant to load the correct service schedule:</p>
+        <h3>{{ baseModel }} Variant Required</h3>
+        <p>Select your {{ baseModel }} model variant to load the correct service schedule:</p>
         <div class="variant-buttons">
           <button class="variant-btn" @click="confirmVariant('bev')">
             <Zap :size="20" />
@@ -38,7 +49,7 @@
     <div v-if="loading" class="loading-row"><div class="spinner" /></div>
 
     <!-- Content -->
-    <template v-if="!loading && !needsC10Confirmation">
+    <template v-if="!loading && !needsVariantConfirmation">
       <MaintenanceOverview
         v-if="view === 'overview'"
         :vin="vin"
@@ -72,7 +83,9 @@ const { toast } = useToast()
 
 const loading = ref(true)
 const view = ref('overview')
-const needsC10Confirmation = ref(false)
+const needsVariantConfirmation = ref(false)
+const baseModel = ref('C10')
+const variant = ref(null)
 const overview = ref({
   total_items: 0, upcoming_count: 0, overdue_count: 0, critical_count: 0,
   model_key: '', display_name: '', due_soon: [], plan: [], recent_records: [], next_item: null,
@@ -82,11 +95,13 @@ async function load() {
   loading.value = true
   try {
     const modelInfo = await api('GET', `/api/vehicles/${props.vin}/maintenance/model`)
+    baseModel.value = modelInfo.base_model === 'B10' ? 'B10' : 'C10'
+    variant.value = modelInfo.variant
     if (modelInfo.needs_confirmation) {
-      needsC10Confirmation.value = true
+      needsVariantConfirmation.value = true
       return
     }
-    needsC10Confirmation.value = false
+    needsVariantConfirmation.value = false
     await loadOverview()
   } catch (e) {
     toast(e.message, 'error')
@@ -99,11 +114,12 @@ async function loadOverview() {
   overview.value = await api('GET', `/api/vehicles/${props.vin}/maintenance/overview`)
 }
 
-async function confirmVariant(variant) {
+async function confirmVariant(choice) {
   loading.value = true
   try {
-    await api('POST', `/api/vehicles/${props.vin}/maintenance/model`, { variant })
-    needsC10Confirmation.value = false
+    const modelInfo = await api('POST', `/api/vehicles/${props.vin}/maintenance/model`, { variant: choice })
+    variant.value = modelInfo.variant
+    needsVariantConfirmation.value = false
     await loadOverview()
   } catch (e) {
     toast(e.message, 'error')
@@ -140,7 +156,9 @@ watch(() => props.vin, load)
 }
 .seg-btn.active { background: var(--card); color: var(--text); box-shadow: 0 1px 3px rgba(0,0,0,0.15); }
 
-/* C10 variant prompt */
+.header-controls { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* C10 / B10 variant prompt */
 .variant-prompt { display: flex; justify-content: center; padding: 40px 0; }
 .prompt-card {
   background: var(--card); border: 1px solid var(--border); border-radius: 16px;

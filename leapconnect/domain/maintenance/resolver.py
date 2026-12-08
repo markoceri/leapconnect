@@ -1,6 +1,7 @@
 """Vehicle model resolver — maps API vehicle metadata to maintenance catalog entries.
 
-For C10, auto-detection of BEV vs REEV is attempted first;
+C10 and B10 are sold both as BEV and as REEV (range extender, same 1.5L
+generator). For those models auto-detection of BEV vs REEV is attempted first;
 users can override via a persisted per-VIN preference.
 """
 
@@ -11,7 +12,7 @@ import re
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from leapmotor_api.models import Vehicle
+    from leapmotor_api.models import Vehicle, VehicleStatus
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -25,11 +26,47 @@ MODEL_PATTERNS: list[tuple[str, str, list[str]]] = [
     ("C10", "Leapmotor C10", [r"c10"]),
 ]
 
+# Base models available both as BEV and REEV. The REEV variant uses the
+# ``<BASE>_REEV`` model key (matched exactly against the official packs).
+VARIANT_MODELS: dict[str, str] = {
+    "C10": "Leapmotor C10",
+    "B10": "Leapmotor B10",
+}
+
+
+def variant_model_info(base_model: str, variant: str) -> dict:
+    """Return model_key/display_name/variant for a BEV/REEV choice of a base model."""
+    display = VARIANT_MODELS[base_model]
+    if variant == "reev":
+        return {
+            "model_key": f"{base_model}_REEV",
+            "display_name": f"{display} REEV",
+            "variant": "reev",
+        }
+    return {"model_key": base_model, "display_name": display, "variant": "bev"}
+
 
 # ---------------------------------------------------------------------------
-# REEV detection heuristics for C10
+# REEV detection heuristics (C10 / B10)
 # ---------------------------------------------------------------------------
-def _detect_reev(vehicle: Vehicle) -> tuple[bool, float, str]:
+def _has_reev_ranges(status: VehicleStatus | None) -> bool:
+    """True when a live status reports a positive range-extender range."""
+    if status is None:
+        return False
+    battery = getattr(status, "battery", None)
+    driving = getattr(status, "driving", None)
+    values = (
+        getattr(battery, "expected_fuel_mileage", None),
+        getattr(battery, "expected_combined_mileage", None),
+        getattr(driving, "max_fuel_range", None),
+        getattr(driving, "max_combined_range", None),
+    )
+    return any(isinstance(v, int | float) and v > 0 for v in values)
+
+
+def _detect_reev(
+    vehicle: Vehicle, status: VehicleStatus | None = None
+) -> tuple[bool, float, str]:
     """Return (is_reev, confidence, reason)."""
     reasons: list[str] = []
     signals: list[bool] = []
@@ -68,6 +105,12 @@ def _detect_reev(vehicle: Vehicle) -> tuple[bool, float, str]:
         signals.append(True)
         reasons.append(f"seat_layout={vehicle.seat_layout}")
 
+    # Signal 5: the live status reports fuel/combined ranges (signals
+    # 3256/3258/3259/3261), which only range-extender cars populate.
+    if _has_reev_ranges(status):
+        signals.append(True)
+        reasons.append("reev_range_signals")
+
     if not signals:
         return False, 0.0, "no_reev_signals"
 
@@ -87,11 +130,15 @@ def _detect_reev(vehicle: Vehicle) -> tuple[bool, float, str]:
 # ---------------------------------------------------------------------------
 
 
-def resolve_model(vehicle: Vehicle) -> dict:
+def resolve_model(vehicle: Vehicle, status: VehicleStatus | None = None) -> dict:
     """Return resolved model info for a vehicle.
 
+    ``status`` (optional) is the latest cached vehicle status; when it reports
+    range-extender ranges it counts as an extra REEV signal.
+
     Returns a dict with:
-      - model_key: canonical model key (T03, B10, C10, C10_REEV)
+      - model_key: canonical model key (T03, B10, B10_REEV, C10, C10_REEV)
+      - base_model: model key without the variant suffix (T03, B10, C10)
       - display_name: human-readable model name
       - variant: None or "reev"/"bev"
       - confidence: "high" | "medium" | "low" | "manual"
@@ -105,54 +152,60 @@ def resolve_model(vehicle: Vehicle) -> dict:
         for pat in patterns:
             if re.search(pat, car_type, re.IGNORECASE):
                 # Found base model
-                if model_key == "C10":
+                if model_key in VARIANT_MODELS:
                     # Attempt REEV auto-detection
-                    is_reev, conf, reason = _detect_reev(vehicle)
-                    if is_reev and conf >= 0.66:
+                    is_reev, conf, reason = _detect_reev(vehicle, status)
+                    if conf >= 0.66:
                         return {
-                            "model_key": "C10_REEV",
-                            "display_name": "Leapmotor C10 REEV",
-                            "variant": "reev",
+                            **variant_model_info(
+                                model_key, "reev" if is_reev else "bev"
+                            ),
+                            "base_model": model_key,
                             "confidence": "high" if conf >= 0.9 else "medium",
                             "needs_confirmation": False,
                             "detection_reason": reason,
                         }
-                    elif not is_reev and conf >= 0.66:
+                    if model_key == "B10" and reason == "no_reev_signals":
+                        # B10 without any variant hint: keep the historical
+                        # BEV behaviour (no prompt); the user can still switch
+                        # to REEV via the manual override.
                         return {
-                            "model_key": "C10",
-                            "display_name": "Leapmotor C10",
-                            "variant": "bev",
-                            "confidence": "high" if conf >= 0.9 else "medium",
-                            "needs_confirmation": False,
-                            "detection_reason": reason,
-                        }
-                    else:
-                        # Ambiguous — ask user
-                        return {
-                            "model_key": "C10",
-                            "display_name": "Leapmotor C10",
+                            "model_key": "B10",
+                            "base_model": "B10",
+                            "display_name": display_name,
                             "variant": None,
-                            "confidence": "low",
-                            "needs_confirmation": True,
-                            "detection_reason": reason
-                            if reason
-                            else "ambiguous_c10_variant",
+                            "confidence": "high",
+                            "needs_confirmation": False,
+                            "detection_reason": f"matched_pattern={pat}",
                         }
-                else:
-                    # Non-C10 model — no variant resolution needed
+                    # Ambiguous — ask user
                     return {
                         "model_key": model_key,
+                        "base_model": model_key,
                         "display_name": display_name,
                         "variant": None,
-                        "confidence": "high",
-                        "needs_confirmation": False,
-                        "detection_reason": f"matched_pattern={pat}",
+                        "confidence": "low",
+                        "needs_confirmation": True,
+                        "detection_reason": reason
+                        if reason
+                        else f"ambiguous_{model_key.lower()}_variant",
                     }
+                # Single-variant model — no variant resolution needed
+                return {
+                    "model_key": model_key,
+                    "base_model": model_key,
+                    "display_name": display_name,
+                    "variant": None,
+                    "confidence": "high",
+                    "needs_confirmation": False,
+                    "detection_reason": f"matched_pattern={pat}",
+                }
 
     # Unknown model
     _LOGGER.warning("Unrecognised car_type=%r, VIN=%s", car_type, vehicle.vin)
     return {
         "model_key": "unknown",
+        "base_model": "unknown",
         "display_name": car_type or "Unknown",
         "variant": None,
         "confidence": "low",
