@@ -55,6 +55,17 @@
         label="Range" :value="s.battery?.expected_mileage ?? '—'" unit="km" color="var(--cyan)"
         :sub="s.battery?.dump_energy_kwh != null ? `${s.battery.dump_energy_kwh} kWh available` : ''"
       />
+      <!-- Range-extender (REEV) ranges: only rendered when the car reports them -->
+      <StatCard
+        v-if="s.battery?.expected_fuel_mileage != null"
+        label="Fuel Range" :value="s.battery.expected_fuel_mileage" unit="km" color="var(--amber)"
+        :sub="s.driving?.max_fuel_range != null ? `max ${s.driving.max_fuel_range} km` : ''"
+      />
+      <StatCard
+        v-if="s.battery?.expected_combined_mileage != null"
+        label="Combined Range" :value="s.battery.expected_combined_mileage" unit="km" color="var(--accent)"
+        :sub="s.driving?.max_combined_range != null ? `max ${s.driving.max_combined_range} km` : ''"
+      />
       <StatCard
         label="Speed" :value="s.driving?.speed ?? 0" unit="km/h" color="var(--text)"
         :sub="s.driving?.is_parked ? 'Parked' : 'Moving'"

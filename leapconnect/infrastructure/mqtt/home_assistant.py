@@ -35,6 +35,7 @@ class HomeAssistantMqttService:
         self._last_error: str | None = None
         self._discovery_sent: set[str] = set()
         self._software_discovery_sent: set[str] = set()
+        self._reev_discovery_sent: set[str] = set()
         self._mqtt_interval_seconds: int = 60
 
     @property
@@ -125,6 +126,15 @@ class HomeAssistantMqttService:
             except Exception as exc:
                 _LOGGER.error("MQTT discovery publish failed for %s: %s", vin, exc)
                 return
+
+        # Range-extender (REEV) sensors are only announced once the car
+        # actually reports fuel/combined ranges, so BEV cars never get them.
+        if vin not in self._reev_discovery_sent and self._has_reev_ranges(status):
+            try:
+                await self._publish_reev_discovery(vehicle, device_id, device_name)
+                self._reev_discovery_sent.add(vin)
+            except Exception as exc:
+                _LOGGER.warning("MQTT REEV discovery failed for %s: %s", vin, exc)
 
         # Publish state values
         prefix = f"{self._settings.topic_prefix}/{vin}"
@@ -254,6 +264,8 @@ class HomeAssistantMqttService:
             data["battery_voltage"] = b.battery_voltage
             data["battery_current"] = b.battery_current
             data["battery_expected_mileage"] = b.expected_mileage
+            data["battery_expected_fuel_mileage"] = b.expected_fuel_mileage
+            data["battery_expected_combined_mileage"] = b.expected_combined_mileage
             data["battery_dump_energy"] = b.dump_energy
             data["battery_dump_energy_kwh"] = b.dump_energy_kwh
             data["battery_power_kw"] = b.battery_power
@@ -291,6 +303,8 @@ class HomeAssistantMqttService:
             data["speed_limit_active"] = d.speed_limit_active
             data["parking_brake_state"] = d.parking_brake_state
             data["live_remaining_range"] = d.live_remaining_range
+            data["max_fuel_range"] = d.max_fuel_range
+            data["max_combined_range"] = d.max_combined_range
 
         # Location
         if status.location:
@@ -426,6 +440,15 @@ class HomeAssistantMqttService:
             await self._publish(
                 f"{prefix}/range", _str(b.expected_mileage), retain=True
             )
+            if self._has_reev_ranges(status):
+                await self._publish(
+                    f"{prefix}/fuel_range", _str(b.expected_fuel_mileage), retain=True
+                )
+                await self._publish(
+                    f"{prefix}/combined_range",
+                    _str(b.expected_combined_mileage),
+                    retain=True,
+                )
             await self._publish(
                 f"{prefix}/battery_voltage", _str(b.battery_voltage), retain=True
             )
@@ -622,6 +645,53 @@ class HomeAssistantMqttService:
                 _bool(status.battery.healthy_charge_enabled),
                 retain=True,
             )
+
+    # Range-extender (REEV) sensors, discovered only for cars reporting them.
+    _REEV_SENSORS: tuple[dict[str, Any], ...] = (
+        {
+            "key": "fuel_range",
+            "name": "Fuel Range",
+            "dc": "distance",
+            "unit": "km",
+            "icon": "mdi:gas-station",
+        },
+        {
+            "key": "combined_range",
+            "name": "Combined Range",
+            "dc": "distance",
+            "unit": "km",
+            "icon": "mdi:map-marker-distance",
+        },
+    )
+
+    @staticmethod
+    def _has_reev_ranges(status: VehicleStatus) -> bool:
+        """True when the status carries range-extender fuel/combined ranges."""
+        b = status.battery
+        return bool(b) and (
+            b.expected_fuel_mileage is not None
+            or b.expected_combined_mileage is not None
+        )
+
+    async def _publish_reev_discovery(
+        self, vehicle: Vehicle, device_id: str, device_name: str
+    ) -> None:
+        """Publish HA discovery configs for the range-extender sensors."""
+        prefix = self._settings.topic_prefix
+        disc_prefix = self._settings.discovery_prefix
+        device_info = self._device_info(vehicle, device_id, device_name)
+        for s in self._REEV_SENSORS:
+            config: dict[str, Any] = {
+                "name": s["name"],
+                "unique_id": f"{device_id}_{s['key']}",
+                "state_topic": f"{prefix}/{vehicle.vin}/{s['key']}",
+                "device": device_info,
+                "icon": s["icon"],
+                "unit_of_measurement": s["unit"],
+                "device_class": s["dc"],
+            }
+            topic = f"{disc_prefix}/sensor/{device_id}/{s['key']}/config"
+            await self._publish_config(topic, config)
 
     @staticmethod
     def _device_info(vehicle: Vehicle, device_id: str, device_name: str) -> dict:
@@ -1382,6 +1452,7 @@ class HomeAssistantMqttService:
         """Stop and restart the connection."""
         self._discovery_sent.clear()
         self._software_discovery_sent.clear()
+        self._reev_discovery_sent.clear()
         # Cancel the current connection task (if any) and start a fresh one.
         # Cancellation unwinds the old aiomqtt client cleanly; the new task
         # connects independently. We do NOT reuse a shared stop flag, which
@@ -1432,6 +1503,7 @@ class HomeAssistantMqttService:
                     # the cache and let the next poll recreate the entities.
                     self._discovery_sent.clear()
                     self._software_discovery_sent.clear()
+                    self._reev_discovery_sent.clear()
                     _LOGGER.info(
                         "MQTT connected to %s:%d",
                         self._settings.broker,
