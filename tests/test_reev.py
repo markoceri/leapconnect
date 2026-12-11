@@ -146,7 +146,9 @@ def b10_client(auth_client):
     from leapconnect.container import container
 
     saved = container.vehicles
-    container.vehicles = [Vehicle.from_dict({"vin": VIN, "carType": "B10"}, is_shared=False)]
+    container.vehicles = [
+        Vehicle.from_dict({"vin": VIN, "carType": "B10"}, is_shared=False)
+    ]
     yield auth_client
     container.vehicles = saved
 
