@@ -60,7 +60,10 @@ from leapconnect.domain.maintenance.packs import (
     official_pack_for_model,
     pack_applies_to_model,
 )
-from leapconnect.domain.maintenance.resolver import resolve_model
+from leapconnect.domain.maintenance.resolver import (
+    resolve_model,
+    variant_model_info,
+)
 from leapconnect.infrastructure.community import (
     CommunityError,
     discover_repo,
@@ -81,18 +84,50 @@ RepoRequired = Annotated[AppRepository, repo_required(_REPO_UNAVAILABLE)]
 # ---------------------------------------------------------------------------
 
 
+def _variant_base(model_info: dict) -> str:
+    """Base model a BEV/REEV override applies to.
+
+    B10 has its own override; anything else keeps the historical C10 one
+    (including unrecognised car types, which can be confirmed as a C10).
+    """
+    return "B10" if model_info.get("base_model") == "B10" else "C10"
+
+
+def _variant_setting_key(base_model: str, vin: str) -> str:
+    return f"{base_model.lower()}_variant_{vin}"
+
+
+def _cached_status(container: AppContainer, vin: str):
+    """Latest cached status (no network), used as an extra REEV signal."""
+    cache = container.vehicle_cache
+    if not cache:
+        return None
+    try:
+        return cache.get_cached(vin)
+    except Exception:
+        return None
+
+
 async def _resolve_maintenance_model(
     container: AppContainer, vin: str, vehicle
 ) -> dict:
-    """Resolve the vehicle model, applying any persisted C10 variant override."""
-    model_info = resolve_model(vehicle)
-    if model_info.get("needs_confirmation") and container.repo:
-        override = await container.repo.get_setting(f"c10_variant_{vin}")
-        if override in ("bev", "reev"):
-            model_info["model_key"] = "C10_REEV" if override == "reev" else "C10"
-            model_info["variant"] = override
-            model_info["confidence"] = "manual"
-            model_info["needs_confirmation"] = False
+    """Resolve the vehicle model, applying any persisted BEV/REEV override.
+
+    C10: the override only applies when detection is ambiguous (unchanged).
+    B10: the override always wins, since most B10 report no variant hint.
+    """
+    model_info = resolve_model(vehicle, _cached_status(container, vin))
+    base = _variant_base(model_info)
+    if not container.repo:
+        return model_info
+    if base == "C10" and not model_info.get("needs_confirmation"):
+        return model_info
+    override = await container.repo.get_setting(_variant_setting_key(base, vin))
+    if override in ("bev", "reev"):
+        model_info.update(variant_model_info(base, override))
+        model_info["confidence"] = "manual"
+        model_info["needs_confirmation"] = False
+        model_info["detection_reason"] = "user_override"
     return model_info
 
 
@@ -177,23 +212,27 @@ async def _factory_items(container: AppContainer, model_key: str) -> list[dict]:
 
 
 @router.get("/api/vehicles/{vin}/maintenance/model")
-async def get_vehicle_maintenance_model(vin: str, vehicle: VehicleDep) -> dict:
+async def get_vehicle_maintenance_model(
+    vin: str, vehicle: VehicleDep, container: ContainerDep
+) -> dict:
     """Resolve the vehicle model for maintenance purposes.
 
-    Returns the canonical model key, display name, variant (if C10),
-    confidence level, and whether the user needs to confirm the C10 variant.
+    Returns the canonical model key, display name, variant (C10/B10),
+    confidence level, and whether the user needs to confirm the variant.
+    Any persisted BEV/REEV override is applied.
     """
-    return resolve_model(vehicle)
+    return await _resolve_maintenance_model(container, vin, vehicle)
 
 
 @router.post("/api/vehicles/{vin}/maintenance/model")
 async def set_vehicle_maintenance_model(
     vin: str, body: dict, container: ContainerDep
 ) -> dict:
-    """Override the C10 variant choice for a vehicle.
+    """Override the BEV/REEV variant choice for a C10 or B10.
 
     Accepts JSON body: {"variant": "bev" | "reev"}
-    Persisted per VIN via app settings.
+    Persisted per VIN via app settings (``c10_variant_<vin>`` or
+    ``b10_variant_<vin>``).
     """
     variant = body.get("variant")
     if variant not in ("bev", "reev"):
@@ -202,20 +241,16 @@ async def set_vehicle_maintenance_model(
     # The 400 above must win over the 404, so look the vehicle up here
     # instead of via VehicleDep.
     vehicle = container.find_vehicle(vin)
+    base = resolve_model(vehicle, _cached_status(container, vin))
+    base_model = _variant_base(base)
     # Persist the override
     if container.repo:
-        await container.repo.save_setting(f"c10_variant_{vin}", variant)
+        await container.repo.save_setting(
+            _variant_setting_key(base_model, vin), variant
+        )
 
     # Re-resolve with the override applied
-    base = resolve_model(vehicle)
-    if variant == "reev":
-        base["model_key"] = "C10_REEV"
-        base["display_name"] = "Leapmotor C10 REEV"
-        base["variant"] = "reev"
-    else:
-        base["model_key"] = "C10"
-        base["display_name"] = "Leapmotor C10"
-        base["variant"] = "bev"
+    base.update(variant_model_info(base_model, variant))
     base["confidence"] = "manual"
     base["needs_confirmation"] = False
     base["detection_reason"] = "user_override"

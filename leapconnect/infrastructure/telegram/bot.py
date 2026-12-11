@@ -171,6 +171,13 @@ class TelegramBotHandler:
                 lines.append(f"🔋 Battery: <b>{soc}%</b>")
             if range_km is not None:
                 lines.append(f"📏 Range: <b>{range_km} km</b>")
+            # Range-extender (REEV) only — None on BEV cars
+            fuel_km = getattr(cached.battery, "expected_fuel_mileage", None)
+            combined_km = getattr(cached.battery, "expected_combined_mileage", None)
+            if fuel_km is not None:
+                lines.append(f"⛽ Fuel range: <b>{fuel_km} km</b>")
+            if combined_km is not None:
+                lines.append(f"🛣️ Combined range: <b>{combined_km} km</b>")
 
         # Charging
         is_charging = getattr(cached, "is_charging", None)

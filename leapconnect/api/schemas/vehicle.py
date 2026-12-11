@@ -105,6 +105,9 @@ class BatterySchema(BaseModel):
     battery_current: float | None = None
     battery_voltage: float | None = None
     expected_mileage: int | None = None
+    # REEV only (range-extender fuel/combined estimates); None on BEV
+    expected_fuel_mileage: int | None = None
+    expected_combined_mileage: int | None = None
     min_battery_temp: int | None = None
     battery_thermal_request: int | None = None
     healthy_charge_enabled: int | None = None
@@ -131,6 +134,9 @@ class DrivingSchema(BaseModel):
     speed_limit_active: int | None = None
     live_remaining_range: int | None = None
     max_range: int | None = None
+    # REEV only; None on BEV
+    max_fuel_range: int | None = None
+    max_combined_range: int | None = None
     range_mode: int | None = None
     parking_brake_state: int | None = None
 
@@ -292,6 +298,8 @@ class VehicleStatusSchema(BaseModel):
                 battery_current=b.battery_current,
                 battery_voltage=b.battery_voltage,
                 expected_mileage=b.expected_mileage,
+                expected_fuel_mileage=b.expected_fuel_mileage,
+                expected_combined_mileage=b.expected_combined_mileage,
                 min_battery_temp=b.min_battery_temp,
                 battery_thermal_request=b.battery_thermal_request,
                 healthy_charge_enabled=b.healthy_charge_enabled,
@@ -326,6 +334,8 @@ class VehicleStatusSchema(BaseModel):
                 speed_limit_active=d.speed_limit_active,
                 live_remaining_range=d.live_remaining_range,
                 max_range=d.max_range,
+                max_fuel_range=d.max_fuel_range,
+                max_combined_range=d.max_combined_range,
                 range_mode=d.range_mode,
                 parking_brake_state=d.parking_brake_state,
             ),

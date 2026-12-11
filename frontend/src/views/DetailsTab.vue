@@ -123,6 +123,9 @@
       <InfoRow v-if="driving.speed_limit != null" label="Speed Limit" :value="`${driving.speed_limit} km/h`" :color="driving.speed_limit_active ? '#ff5252' : 'var(--sub)'" />
       <InfoRow v-if="driving.parking_brake_state != null" label="Parking Brake" :value="driving.parking_brake_state ? 'Engaged' : 'Released'" :color="driving.parking_brake_state ? '#ffab40' : 'var(--muted)'" />
       <InfoRow v-if="driving.live_remaining_range != null" label="Live Range" :value="`${driving.live_remaining_range} km`" color="var(--sub)" />
+      <InfoRow v-if="driving.max_range != null && (driving.max_fuel_range != null || driving.max_combined_range != null)" label="Max Electric Range" :value="`${driving.max_range} km`" color="var(--sub)" />
+      <InfoRow v-if="driving.max_fuel_range != null" label="Max Fuel Range" :value="`${driving.max_fuel_range} km`" color="var(--sub)" />
+      <InfoRow v-if="driving.max_combined_range != null" label="Max Combined Range" :value="`${driving.max_combined_range} km`" color="var(--sub)" />
       <InfoRow label="Last Update" :value="timestamps.collect_time ? formatTime(timestamps.collect_time) : '—'" color="#5c6478" />
     </SectionCard>
 
