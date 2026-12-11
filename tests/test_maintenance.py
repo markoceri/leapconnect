@@ -183,12 +183,52 @@ class TestMaintenanceService:
         defaults.update(kw)
         return MaintenancePlanItem(**defaults)
 
-    def test_alert_none_without_last_done(self):
+    def test_never_logged_uses_km0_baseline(self):
         from datetime import datetime
 
         from leapconnect.domain.maintenance.engine import compute_alert
 
-        item = self._item()
+        item = self._item(interval_km=20000)
+        now = datetime(2026, 1, 1)
+        ok = compute_alert(item, 10000, now)
+        assert ok.status == "ok" and ok.due_km == 20000 and ok.remaining_km == 10000
+        soon = compute_alert(item, 19000, now)
+        assert soon.status == "due_soon" and soon.remaining_km == 1000
+        assert compute_alert(item, 21000, now).status == "overdue"
+
+    def test_registration_date_is_time_baseline(self):
+        from datetime import datetime
+
+        from leapconnect.domain.maintenance.engine import compute_alert
+
+        item = self._item(interval_km=None, interval_months=12, trigger_mode="time")
+        reg = datetime(2025, 1, 1)
+        assert compute_alert(item, 5000, datetime(2025, 6, 1), reg).status == "ok"
+        assert (
+            compute_alert(item, 5000, datetime(2025, 12, 1), reg).status == "due_soon"
+        )
+        assert compute_alert(item, 5000, datetime(2026, 2, 1), reg).status == "overdue"
+
+    def test_last_done_date_wins_over_registration_date(self):
+        from datetime import datetime
+
+        from leapconnect.domain.maintenance.engine import compute_alert
+
+        item = self._item(
+            interval_km=None,
+            interval_months=12,
+            trigger_mode="time",
+            last_done_date=datetime(2026, 1, 1),
+        )
+        alert = compute_alert(item, 5000, datetime(2026, 2, 1), datetime(2024, 1, 1))
+        assert alert.status == "ok"
+
+    def test_never_logged_time_only_item_has_no_alert(self):
+        from datetime import datetime
+
+        from leapconnect.domain.maintenance.engine import compute_alert
+
+        item = self._item(interval_km=None, interval_months=12, trigger_mode="time")
         assert compute_alert(item, 10000, datetime(2026, 1, 1)) is None
 
     def test_alert_overdue_by_km(self):

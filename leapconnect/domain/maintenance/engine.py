@@ -18,14 +18,24 @@ _PRIORITY_ORDER = {"urgent": 0, "important": 1, "routine": 2}
 
 
 def _due_km(item: MaintenancePlanItem) -> int | None:
-    if item.last_done_km is not None and item.interval_km:
-        return item.last_done_km + item.interval_km
-    return None
+    """Next due odometer reading.
+
+    Items never logged use an implicit baseline of km 0 (the vehicle left the
+    factory with every service "done"), so the first due point is simply
+    ``interval_km``.
+    """
+    if not item.interval_km:
+        return None
+    return (item.last_done_km or 0) + item.interval_km
 
 
-def _due_date(item: MaintenancePlanItem) -> datetime | None:
-    if item.last_done_date and item.interval_months:
-        return item.last_done_date + timedelta(days=item.interval_months * 30)
+def _due_date(
+    item: MaintenancePlanItem, registration_date: datetime | None = None
+) -> datetime | None:
+    """Next due date; never-logged items fall back to the registration date."""
+    base = item.last_done_date or registration_date
+    if base and item.interval_months:
+        return base + timedelta(days=item.interval_months * 30)
     return None
 
 
@@ -33,11 +43,14 @@ def compute_alert(
     item: MaintenancePlanItem,
     current_km: int | None,
     now: datetime,
+    registration_date: datetime | None = None,
 ) -> MaintenanceAlert | None:
     """Compute a due/overdue alert for a single plan item.
 
     Returns ``None`` when there is not enough data to compute a due point
-    (e.g. the item has never been logged), or the item is disabled.
+    (e.g. no interval, or a time-only item never logged with no
+    ``registration_date`` known), or the item is
+    disabled. Never-logged km-based items assume a km-0 baseline.
     The ``status`` is one of ``"ok" | "due_soon" | "overdue"`` and honours the
     item's ``trigger_mode`` (``or`` / ``and`` / ``km`` / ``time``).
     """
@@ -45,7 +58,7 @@ def compute_alert(
         return None
 
     due_km = _due_km(item)
-    due_date = _due_date(item)
+    due_date = _due_date(item, registration_date)
     if due_km is None and due_date is None:
         return None
 
@@ -95,11 +108,12 @@ def compute_alerts(
     plan: list[MaintenancePlanItem],
     current_km: int | None,
     now: datetime,
+    registration_date: datetime | None = None,
 ) -> list[MaintenanceAlert]:
     """Compute alerts for a plan, sorted by urgency (most urgent first)."""
     alerts = []
     for item in plan:
-        alert = compute_alert(item, current_km, now)
+        alert = compute_alert(item, current_km, now, registration_date)
         if alert is not None:
             alerts.append(alert)
 

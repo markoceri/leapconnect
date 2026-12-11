@@ -13,6 +13,10 @@
           <div v-if="overview.current_km != null" class="hero-km">
             {{ overview.current_km.toLocaleString() }} km
           </div>
+          <label class="hero-reg" title="Start date for time-based intervals of services never logged">
+            Registered
+            <input type="date" :value="overview.registration_date || ''" :max="today" @change="saveRegistration($event.target.value)" />
+          </label>
           <div class="hero-status" :class="heroStatusClass">
             <component :is="heroIcon" :size="18" />
             <span>{{ heroMessage }}</span>
@@ -167,6 +171,16 @@ function catWidth(v) {
   return `${Math.max((v / max) * 100, 4)}%`
 }
 
+const today = new Date().toISOString().slice(0, 10)
+async function saveRegistration(value) {
+  try {
+    await api('PUT', `/api/vehicles/${props.vin}/maintenance/registration-date`, { registration_date: value || null })
+    emit('reload')
+  } catch (e) {
+    toast(e.message, 'error')
+  }
+}
+
 const heroStatusClass = computed(() => {
   if (props.overview.overdue_count > 0) return 'status-overdue'
   if (props.overview.upcoming_count > 0) return 'status-soon'
@@ -240,6 +254,11 @@ async function confirmDeleteRecord() {
 .hero-info { display: flex; flex-direction: column; gap: 6px; align-items: center; }
 .hero-model { font-size: 20px; font-weight: 700; color: var(--text); }
 .hero-km { font-size: 14px; color: var(--muted); }
+.hero-reg { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+.hero-reg input {
+  background: var(--btn-bg); color: var(--text); border: 1px solid var(--border);
+  border-radius: 8px; padding: 4px 8px; font: inherit;
+}
 .hero-status { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; margin-top: 4px; }
 .status-ok { color: var(--green); }
 .status-soon { color: var(--amber); }

@@ -100,6 +100,8 @@ class MaintenanceOverviewResponse(BaseModel):
     display_name: str
     variant: str | None = None
     current_km: int | None = None
+    # ISO date (YYYY-MM-DD) used as the start for never-logged time intervals.
+    registration_date: str | None = None
     total_items: int = 0
     upcoming_count: int = 0
     overdue_count: int = 0

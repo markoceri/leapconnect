@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, File, HTTPException, UploadFile
@@ -129,6 +129,17 @@ async def _resolve_maintenance_model(
         model_info["needs_confirmation"] = False
         model_info["detection_reason"] = "user_override"
     return model_info
+
+
+async def _load_registration_date(container: AppContainer, vin: str) -> date | None:
+    """Per-vehicle registration date (app setting), or None if unset/invalid."""
+    if not container.repo:
+        return None
+    raw = await container.repo.get_setting(f"registration_date_{vin}")
+    try:
+        return date.fromisoformat(raw) if raw else None
+    except ValueError:
+        return None
 
 
 async def _current_mileage_cached(container: AppContainer, vehicle) -> int | None:
@@ -468,7 +479,13 @@ async def get_maintenance_overview(
     current_km = await _current_mileage_cached(container, vehicle)
     costs = compute_cost_summary(records, plan, now_utc)
 
-    alerts = compute_alerts(plan, current_km, now_utc)
+    reg_date = await _load_registration_date(container, vin)
+    alerts = compute_alerts(
+        plan,
+        current_km,
+        now_utc,
+        datetime.combine(reg_date, datetime.min.time()) if reg_date else None,
+    )
     counts = summarize(alerts)
     shortlist = due_soon_alerts(alerts)
     next_item = None
@@ -488,6 +505,7 @@ async def get_maintenance_overview(
         display_name=model_info.get("display_name", "Unknown"),
         variant=model_info.get("variant"),
         current_km=current_km,
+        registration_date=reg_date.isoformat() if reg_date else None,
         total_items=len([i for i in plan if i.enabled]),
         upcoming_count=counts["upcoming"],
         overdue_count=counts["overdue"],
@@ -498,6 +516,33 @@ async def get_maintenance_overview(
         plan=[MaintenancePlanItemResponse(**item.__dict__) for item in plan],
         recent_records=[MaintenanceRecordResponse(**r.__dict__) for r in records[:5]],
     )
+
+
+@router.put("/api/vehicles/{vin}/maintenance/registration-date")
+async def set_registration_date(
+    vin: str, body: dict, vehicle: VehicleDep, container: ContainerDep
+) -> dict:
+    """Set (or clear, with ``null``) the vehicle registration date.
+
+    Accepts JSON body: {"registration_date": "YYYY-MM-DD" | null}. It is the
+    start point for time-based intervals of services never logged yet.
+    """
+    raw = body.get("registration_date")
+    if raw:
+        try:
+            parsed = date.fromisoformat(str(raw))
+        except ValueError:
+            raise HTTPException(
+                status_code=400, detail="registration_date must be YYYY-MM-DD"
+            ) from None
+        if parsed > datetime.now(UTC).date():
+            raise HTTPException(
+                status_code=400, detail="registration_date cannot be in the future"
+            )
+        raw = parsed.isoformat()
+    if container.repo:
+        await container.repo.save_setting(f"registration_date_{vin}", raw or "")
+    return {"vin": vin, "registration_date": raw or None}
 
 
 @router.get("/api/vehicles/{vin}/maintenance/current-mileage")
