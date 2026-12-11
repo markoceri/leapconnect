@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-11
+
 ### Added
 - **B10 REEV (range extender) support** — the maintenance model resolver now tells a B10 REEV from a B10 BEV with the same heuristics as the C10 (allocation code, fuel-heating ability, car type), plus a new signal for both models: the cached status reporting a positive fuel/combined range. A REEV B10 resolves to the new `B10_REEV` model key (official packs keep their exact match, so a B10 BEV never pulls engine items); a B10 without any hint stays `B10` as before. The Maintenance tab shows a *BEV / REEV* switch for the B10 (persisted per VIN as `b10_variant_<vin>`), and `GET /api/vehicles/{vin}/maintenance/model` now applies the saved override and returns `base_model`. The factory schedule comes from the new `official-b10_reev` pack of the community maintenance repository.
 - **Range-extender ranges** — the status API exposes `battery.expected_fuel_mileage` / `expected_combined_mileage` and `driving.max_fuel_range` / `max_combined_range` (from `leapmotor-api`, `null` on BEV cars). The dashboard shows *Fuel Range* and *Combined Range* cards (with the max range) and the Details tab the max ranges, only when the car reports them; Home Assistant gets *Fuel Range* and *Combined Range* sensors (discovered only once the car reports them) and the values in the JSON state; the Telegram `/status` adds fuel and combined range lines.
